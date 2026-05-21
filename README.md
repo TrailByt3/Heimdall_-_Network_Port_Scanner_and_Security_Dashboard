@@ -19,8 +19,8 @@
 
 ---
 
-Heimdall is a web-based network security dashboard for automated TCP port monitoring of configured target systems.
-Critical findings are reported in **real time via SignalR**, all scan results are fully historised and accessible in a **role-based** manner.
+Heimdall is a full-stack .NET 10 security dashboard that continuously monitors TCP ports across configured network targets.
+Critical findings trigger **real-time push alerts via SignalR**, all scan results are fully historised, and access is controlled through a **role-based permission model** (Admin / PenTester / User).
 
 > Built as a full-stack showcase project using **.NET 10**, **Blazor WebAssembly**, a distributed **Background Agent** and a clean **REST + SignalR API** – designed with security and maintainability in mind.
 
