@@ -1,0 +1,105 @@
+flowchart TD
+
+    %% ═══════════════════════════════════════════
+    %% POOL 1 – SCAN-AGENT (Hintergrundprozess)
+    %% ═══════════════════════════════════════════
+    subgraph AGENT["🔍 Pool 1: Scan-Agent (Hintergrundprozess)"]
+        direction LR
+        A_START_TIMER([⏱️ Überwachungs-Intervall\nabgelaufen])
+        A_START_MANUAL([▶️ Manueller Scan-Trigger\nempfangen])
+        A_GW{Scan-\nAuslöser?}
+        A1[📋 Scan-Ziele &\nPorts laden]
+        A2[🔎 Schwachstellen-Scan\nausführen]
+        A3[📤 Scan-Ergebnisse\nübermitteln]
+        A_END([✅ Scan abgeschlossen])
+
+        A_START_TIMER --> A_GW
+        A_START_MANUAL --> A_GW
+        A_GW --> A1
+        A1 --> A2
+        A2 --> A3
+        A3 --> A_END
+    end
+
+    %% ═══════════════════════════════════════════
+    %% POOL 2 – SICHERHEITS-PLATTFORM (Server)
+    %% ═══════════════════════════════════════════
+    subgraph SERVER["⚙️ Pool 2: Sicherheits-Plattform"]
+        direction LR
+        S_START([📥 Scan-Ergebnisse\nempfangen])
+        S1[🗄️ Ergebnisse\nhistorisieren]
+        S_GW{Kritischer Port\noffen?}
+        S2[🚨 Echtzeit-Warnung an\naktive Nutzer senden]
+        S_END_OK([✅ Vorgang abgeschlossen\nkein Handlungsbedarf])
+        S_END_ALERT([📡 Warnung\nübermittelt])
+
+        S_START --> S1
+        S1 --> S_GW
+        S_GW -->|Nein| S_END_OK
+        S_GW -->|Ja| S2
+        S2 --> S_END_ALERT
+    end
+
+    %% ═══════════════════════════════════════════
+    %% POOL 3 – NUTZER-DASHBOARD
+    %%   Lane A: Administrator
+    %%   Lane B: IT-Security Analyst
+    %% ═══════════════════════════════════════════
+    subgraph DASHBOARD["👥 Pool 3: Nutzer-Dashboard"]
+        direction TB
+
+        subgraph ADMIN["🔐 Lane: Administrator"]
+            direction LR
+            D_START([🖥️ Dashboard\ngeöffnet])
+            D1[👤 Benutzerkonto anlegen /\nlöschen / Rolle zuweisen]
+            D_END([✅ Verwaltung\nabgeschlossen])
+
+            D_START --> D1
+            D1 --> D_END
+        end
+
+        subgraph ANALYST["🛡️ Lane: IT-Security Analyst"]
+            direction LR
+            E_START([🖥️ Dashboard\ngeöffnet])
+            E_GW{Gewählte\nAktion?}
+            E1[📊 Scan-Historie &\nAuswertungen einsehen]
+            E2[▶️ Manuellen Schwachstellen-\nScan auslösen]
+            E3([🚨 Echtzeit-Warnung\nempfangen])
+            E4[🎫 Incident-Ticket\nin JIRA erstellen]
+            E_JOIN{ }
+            E_END([✅ Aktion\nabgeschlossen])
+
+            E_START --> E_GW
+            E_GW -->|Scan-Historie| E1
+            E_GW -->|Manueller Scan| E2
+            E_GW -->|Alert| E3
+            E1 --> E_JOIN
+            E2 --> E_JOIN
+            E3 --> E4
+            E4 --> E_JOIN
+            E_JOIN --> E_END
+        end
+    end
+
+    %% ═══════════════════════════════════════════
+    %% NACHRICHTENFLÜSSE (Pool-übergreifend)
+    %% ═══════════════════════════════════════════
+    A3  -->|"📨 Scan-Ergebnisse\n(gesicherter Kanal)"| S_START
+    S2  -->|"📡 Echtzeit-Warnung"| E3
+    E2  -->|"▶️ Manueller Trigger"| A_START_MANUAL
+
+    %% ═══════════════════════════════════════════
+    %% STYLING
+    %% ═══════════════════════════════════════════
+    classDef event      fill:#fff,stroke:#333,stroke-width:2px,rx:20,ry:20
+    classDef task       fill:#dce8fc,stroke:#336699,stroke-width:2px
+    classDef gateway    fill:#fffde7,stroke:#f9a825,stroke-width:2px
+    classDef alert      fill:#fdecea,stroke:#c62828,stroke-width:2px
+    classDef jira       fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,font-weight:bold
+    classDef endOk      fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
+
+    class A_START_TIMER,A_START_MANUAL,A_END,S_START,S_END_OK,S_END_ALERT,D_START,D_END,E_START,E_END event
+    class A1,A2,A3,S1,D1,E1,E2 task
+    class A_GW,S_GW,E_GW,E_JOIN gateway
+    class S2,E3 alert
+    class E4 jira

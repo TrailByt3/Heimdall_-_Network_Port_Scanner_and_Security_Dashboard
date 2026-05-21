@@ -1,0 +1,36 @@
+﻿@inherits LayoutComponentBase
+
+<MudThemeProvider IsDarkMode="true" />
+<MudDialogProvider />
+<MudSnackbarProvider />
+<MudPopoverProvider />
+
+<div class="page">
+    <div class="sidebar shadow-lg" style="background-color: #0d1117;">
+        @* Logo-Bereich ganz oben in der Sidebar *@
+        <div class="p-4 text-center border-bottom border-secondary mb-2">
+            <img src="/HeimdallLogo.png" alt="Heimdall Logo" style="width: 100%; border-radius: 8px; max-width: 180px;" />
+        </div>
+        <NavMenu />
+    </div>
+    <main>
+        <div class="top-row px-4 d-flex justify-content-between align-items-center bg-white shadow-sm">
+            <span class="text-muted small">System Status: <span class="text-success">Online</span></span>
+            <div class="d-flex align-items-center">
+                <a href="about" class="text-decoration-none">About</a>
+            </div>
+        </div>
+
+        <article class="content px-4 py-3">
+            @Body
+        </article>
+    </main>
+</div>
+
+<style>
+    .heimdall-top-logo
+    {
+        height: 40px; /* Passe die Höhe an deine Top-Bar an */
+        width: auto;
+    }
+</style>

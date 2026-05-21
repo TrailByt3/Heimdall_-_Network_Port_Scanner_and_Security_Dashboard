@@ -1,0 +1,64 @@
+﻿@inject HttpClient Http
+@inject AuthenticationStateProvider AuthStateProvider
+
+@if (_isCheckingAuth)
+{
+    <div class="d-flex justify-content-center align-items-center" style="height: 100vh;">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Überprüfe Login...</span>
+        </div>
+    </div>
+}
+else
+{
+    <CascadingAuthenticationState>
+        <Router AppAssembly="@typeof(Program).Assembly">
+            <Found Context="routeData">
+                <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                    <NotAuthorized>
+                        @if (context.User.Identity?.IsAuthenticated != true)
+                        {
+                            <RedirectToLogin />
+                        }
+                        else
+                        {
+                            <p>Keine Berechtigung.</p>
+                        }
+                    </NotAuthorized>
+                </AuthorizeRouteView>
+            </Found>
+            <NotFound>
+                <LayoutView Layout="@typeof(MainLayout)">
+                    <p>Seite nicht gefunden.</p>
+                </LayoutView>
+            </NotFound>
+        </Router>
+    </CascadingAuthenticationState>
+}
+
+@code {
+    private bool _isCheckingAuth = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var info = await Http.GetFromJsonAsync<UserInfoResponse>("api/user/me");
+            
+            if (info != null && !string.IsNullOrEmpty(info.Email))
+            {
+                var authProvider = (PersistentAuthenticationStateProvider)AuthStateProvider;
+                authProvider.NotifyUserLogin(info.Email, info.Role);
+            }
+        }
+        catch
+        {
+            // Fehler stillschweigend ignorieren -> User bleibt ausgeloggt
+        }
+        finally
+        {
+            // EGAL was passiert, wir geben das Routing jetzt frei!
+            _isCheckingAuth = false;
+        }
+    }
+}

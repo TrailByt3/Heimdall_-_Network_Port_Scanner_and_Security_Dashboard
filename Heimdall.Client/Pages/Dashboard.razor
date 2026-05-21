@@ -1,0 +1,376 @@
+﻿@page "/dashboard"
+@attribute [Authorize]
+@implements IDisposable
+@implements IAsyncDisposable
+@inject HttpClient Http
+@inject NavigationManager NavigationManager
+
+
+<div class="container mt-4">
+    @* ===== KOPFZEILE ===== *@
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h3 class="text-primary"><i class="bi bi-shield-shaded"></i> Heimdall Scan Dashboard</h3>
+        @if (isRefreshing)
+        {
+            <span class="badge bg-primary">
+                <span class="spinner-border spinner-border-sm" role="status"></span> Aktualisiere...
+            </span>
+        }
+        else
+        {
+            <span class="badge bg-secondary">Live-Daten (5s Intervall)</span>
+        }
+    </div>
+
+    @* ===== ALARM-BANNER ===== *@
+    @if (connectionError)
+    {
+        <div class="alert alert-warning shadow mb-4">
+            <i class="bi bi-wifi-off me-2"></i><strong>Verbindung zum Server verloren.</strong> Daten werden nicht aktualisiert. Bitte Seite neu laden.
+        </div>
+    }
+
+    @* ===== SOFORT-SCAN BENACHRICHTIGUNG ===== *@
+    @if (scanCompleteNotifications.Any())
+    {
+        <div class="alert alert-success alert-dismissible shadow mb-4" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i><strong>Sofort-Scan abgeschlossen:</strong>
+            @foreach (var ip in scanCompleteNotifications)
+            {
+                <span class="badge bg-success ms-1">@ip</span>
+            }
+            <button type="button" class="btn-close" @onclick="() => scanCompleteNotifications.Clear()"></button>
+        </div>
+    }
+
+    @* ===== ALARM-BANNER ===== *@
+    @if (alarms.Any())
+    {
+        <div class="alert alert-danger shadow-lg mb-4">
+            <button class="btn btn-sm btn-danger border-white float-end" @onclick="() => alarms.Clear()">Gelesen</button>
+            <h4><i class="bi bi-exclamation-triangle-fill"></i> KRITISCHER FUND</h4>
+            @foreach (var alarm in alarms)
+            {
+                <div>🚨 Das Ziel <strong>@alarm.Ip</strong> hat Port <strong>@alarm.Port</strong> OFFEN!</div>
+            }
+        </div>
+    }
+
+    @if (scanResults == null)
+    {
+        <div class="d-flex align-items-center">
+            <strong>Lade Scans vom Server...</strong>
+            <div class="spinner-border ms-auto text-primary" role="status" aria-hidden="true"></div>
+        </div>
+    }
+    else if (!scanResults.Any())
+    {
+        <div class="alert alert-info">Noch keine Scans in der Datenbank vorhanden.</div>
+    }
+    else
+    {
+        @* ===== STATISTIK-KARTEN ===== *@
+        <div class="row mb-4">
+            <div class="col-md-4">
+                <div class="card bg-primary text-white shadow-sm border-0">
+                    <div class="card-body d-flex align-items-center justify-content-between">
+                        <div>
+                            <h6 class="text-uppercase mb-1" style="font-size: 0.8rem; opacity: 0.8;">Scans Heute</h6>
+                            <h2 class="mb-0">@(scanStats?.FirstOrDefault(s => s.Date.Date == DateTime.Today)?.Count ?? 0)</h2>
+                        </div>
+                        <i class="bi bi-radar h1 mb-0" style="opacity: 0.3;"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card bg-danger text-white shadow-sm border-0">
+                    <div class="card-body d-flex align-items-center justify-content-between">
+                        <div>
+                            <h6 class="text-uppercase mb-1" style="font-size: 0.8rem; opacity: 0.8;">Kritische Funde</h6>
+                            <h2 class="mb-0">@(scanStats?.Sum(s => s.Critical) ?? 0)</h2>
+                        </div>
+                        <i class="bi bi-exclamation-octagon h1 mb-0" style="opacity: 0.3;"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card bg-success text-white shadow-sm border-0">
+                    <div class="card-body d-flex align-items-center justify-content-between">
+                        <div>
+                            <h6 class="text-uppercase mb-1" style="font-size: 0.8rem; opacity: 0.8;">Aktive Ziele</h6>
+                            <h2 class="mb-0">@targetCount</h2>
+                        </div>
+                        <i class="bi bi-target h1 mb-0" style="opacity: 0.3;"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @* ===== DIAGRAMM-SEKTION ===== *@
+        <div class="row mt-4 mb-4">
+            <div class="col-12">
+                <div class="card shadow-sm border-0" style="background-color: #161b22; color: white; border-radius: 12px;">
+                    <div class="card-header bg-transparent border-secondary py-3">
+                        <h5 class="mb-0 text-white"><i class="bi bi-pie-chart-fill me-2 text-warning"></i>Gefahren-Verhältnis</h5>
+                    </div>
+                    <div class="card-body d-flex justify-content-center align-items-center" style="min-height: 300px; width: 100%;">
+                        @if (_hasChartData)
+                        {
+                            @* SVG Donut – Rotations-Ansatz: jedes Segment bekommt sein eigenes rotate(),
+                               kein stroke-dashoffset für die Positionierung (zuverlässiger in Blazor WASM) *@
+                            var svgSafe     = chartData[0];
+                            var svgCritical = chartData[1];
+                            var svgTotal    = svgSafe + svgCritical;
+                            double svgR    = 70;
+                            double svgCirc = 2 * Math.PI * svgR;
+                            var safeDash     = svgTotal > 0 ? (svgSafe     / svgTotal) * svgCirc : 0;
+                            var criticalDash = svgTotal > 0 ? (svgCritical / svgTotal) * svgCirc : 0;
+                            // Winkel, bei dem der rote Anteil beginnt (grüner Anteil = x° ab 12-Uhr-Position)
+                            var safeAngle         = svgTotal > 0 ? (svgSafe / svgTotal) * 360.0 : 0;
+                            var criticalStartAngle = -90.0 + safeAngle;
+
+                            var ic = System.Globalization.CultureInfo.InvariantCulture;
+                            var fSafeDash     = safeDash.ToString("F4", ic);
+                            var fCriticalDash = criticalDash.ToString("F4", ic);
+                            var fCirc         = svgCirc.ToString("F4", ic);
+                            var fSafeRot      = "-90 100 100";
+                            var fCritRot      = $"{criticalStartAngle.ToString("F4", ic)} 100 100";
+
+                            <div class="d-flex flex-column align-items-center">
+                                <svg width="220" height="220" viewBox="0 0 200 200">
+                                    @* Hintergrundkreis *@
+                                    <circle cx="100" cy="100" r="70" fill="none" stroke="#2d3748" stroke-width="25" />
+                                    @* Grüner Anteil (Sicher) – startet bei 12 Uhr *@
+                                    <circle cx="100" cy="100" r="70" fill="none" stroke="#28a745" stroke-width="25"
+                                            stroke-dasharray="@(fSafeDash) @(fCirc)"
+                                            stroke-dashoffset="0"
+                                            transform="rotate(@fSafeRot)" />
+                                    @* Roter Anteil (Kritisch) – startet direkt nach dem grünen Segment *@
+                                    <circle cx="100" cy="100" r="70" fill="none" stroke="#dc3545" stroke-width="25"
+                                            stroke-dasharray="@(fCriticalDash) @(fCirc)"
+                                            stroke-dashoffset="0"
+                                            transform="rotate(@fCritRot)" />
+                                    @* Mittlerer Text *@
+                                    <text x="100" y="92" text-anchor="middle" fill="white" font-size="28" font-weight="bold">@((int)svgTotal)</text>
+                                    <text x="100" y="114" text-anchor="middle" fill="#aaaaaa" font-size="13">Scans (7 Tage)</text>
+                                </svg>
+                                @* Legende *@
+                                <div class="d-flex gap-4 mt-2">
+                                    <span style="color:#28a745; font-size:0.85rem;">
+                                        <i class="bi bi-circle-fill me-1"></i>Sicher: @((int)svgSafe)
+                                    </span>
+                                    <span style="color:#dc3545; font-size:0.85rem;">
+                                        <i class="bi bi-circle-fill me-1"></i>Kritisch: @((int)svgCritical)
+                                    </span>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="text-center p-5">
+                                <MudProgressCircular Color="Color.Warning" Indeterminate="true" />
+                                <p class="mt-2 text-white">Lade Statistik...</p>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @* ===== TABELLE ===== *@
+        <div class="card shadow-sm border-0">
+            <div class="card-body p-0">
+                <table class="table table-hover mb-0">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>IP-Adresse</th>
+                            <th>Port</th>
+                            <th>Status</th>
+                            <th>Zeitstempel</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var scan in scanResults)
+                        {
+                            <tr class="@(scan.IsCritical && scan.IsOpen ? "table-danger" : "")">
+                                <td><code class="text-dark">@scan.IpAddress</code></td>
+                                <td><span class="badge bg-light text-dark border">@scan.Port</span></td>
+                                <td>
+                                    @if (scan.IsCritical && scan.IsOpen)
+                                    {
+                                        <span class="text-danger fw-bold"><i class="bi bi-exclamation-triangle-fill"></i> KRITISCH</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-success"><i class="bi bi-check-circle-fill"></i> OK</span>
+                                    }
+                                </td>
+                                <td><small class="text-muted">@scan.TimeStamp.ToString("dd.MM.yyyy HH:mm:ss")</small></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+<style>
+    .donut-inner-text {
+        font-size: 1.2rem;
+        font-weight: bold;
+        fill: #444;
+    }
+</style>
+
+@code {
+    private List<ScanResult>? scanResults;
+    private Timer? _timer;
+    private bool isRefreshing = false;
+    private bool connectionError = false;
+    private HubConnection? hubConnection;
+    private List<(string Ip, int Port)> alarms = new();
+    private List<string> scanCompleteNotifications = new();
+    private List<ScanStatDto>? scanStats;
+    private int targetCount = 0;
+
+    // Donut Chart Daten
+    private double[] chartData = Array.Empty<double>();
+    private string[] chartLabels = { "Sicher", "Kritisch" };
+    private bool _hasChartData = false;
+    private ChartOptions chartOptions = new ChartOptions
+    {
+        ChartPalette = new[] { "#28a745", "#dc3545" }
+    };
+
+    private void UpdateDonutData()
+    {
+        if (scanStats == null || !scanStats.Any())
+        {
+            _hasChartData = false;
+            return;
+        }
+
+        var total = scanStats.Sum(s => s.Count);
+        var critical = scanStats.Sum(s => s.Critical);
+        var safe = total - critical;
+
+        // Mindestens 1 damit MudBlazor Donut kein leeres Segment rendert
+        chartData = new double[] { Math.Max(safe, 0.01), Math.Max(critical, 0.01) };
+        _hasChartData = total > 0;
+    }
+
+    private async Task LoadQuickStats()
+    {
+        try
+        {
+            var targets = await Http.GetFromJsonAsync<List<ScanTargets>>("api/targets");
+            targetCount = targets?.Count ?? 0;
+        }
+        catch(Exception ex) { Console.WriteLine($"Fehler Quick-Stats: {ex.Message}"); }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+        await LoadStats();
+        await LoadQuickStats();
+
+        UpdateDonutData();
+
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(NavigationManager.ToAbsoluteUri("/scanhub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        hubConnection.On<string, int>("ReceiveScanAlert", (ip, port) =>
+        {
+            alarms.Add((ip, port));
+            InvokeAsync(StateHasChanged);
+        });
+
+        hubConnection.On<string>("SingleScanComplete", (ip) =>
+        {
+            scanCompleteNotifications.Add(ip);
+            InvokeAsync(StateHasChanged);
+        });
+
+        hubConnection.On<string, DateTime>("UpdateLastScan", async (ip, timestamp) =>
+        {
+            await LoadData();
+            await LoadStats();
+            await InvokeAsync(StateHasChanged);
+        });
+
+        hubConnection.Closed += async (error) =>
+        {
+            connectionError = true;
+            await InvokeAsync(StateHasChanged);
+        };
+
+        hubConnection.Reconnected += async (connectionId) =>
+        {
+            connectionError = false;
+            await LoadData();
+            await LoadStats();
+            await InvokeAsync(StateHasChanged);
+        };
+
+        await hubConnection.StartAsync();
+
+        _timer = new Timer(5000);
+        _timer.Elapsed += async (s, e) => await InvokeAsync(RefreshData);
+        _timer.AutoReset = true;
+        _timer.Enabled = true;
+    }
+
+    private async Task LoadData()
+    {
+        try
+        {
+            var pagedData = await Http.GetFromJsonAsync<PagedResult<ScanResult>>("api/scan?page=1&pagesize=20");
+            if (pagedData != null) scanResults = pagedData.Results;
+            connectionError = false;
+        }
+        catch (Exception ex)
+        {
+            connectionError = true;
+            Console.WriteLine($"Fehler Daten: {ex.Message}");
+        }
+    }
+
+    private async Task LoadStats()
+    {
+        try
+        {
+            var data = await Http.GetFromJsonAsync<List<ScanStatDto>>("api/scan/stats");
+            if (data != null)
+            {
+                scanStats = data;
+                UpdateDonutData();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Statistik-Fehler: {ex.Message}");
+        }
+    }
+
+    private async Task RefreshData()
+    {
+        if (isRefreshing) return;
+        isRefreshing = true;
+        StateHasChanged();
+        await LoadData();
+        await LoadStats(); // Auch Stats aktualisieren für den Donut
+        isRefreshing = false;
+        StateHasChanged();
+    }
+
+    public void Dispose() => _timer?.Dispose();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (hubConnection != null) await hubConnection.DisposeAsync();
+    }
+}

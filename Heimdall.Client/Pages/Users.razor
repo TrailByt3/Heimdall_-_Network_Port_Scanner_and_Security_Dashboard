@@ -1,0 +1,134 @@
+﻿@page "/admin/users"
+@attribute [Authorize(Policy = "AdminOnly")]
+@inject HttpClient Http
+
+<div class="container mt-4">
+    <h2 class="text-primary mb-4"><i class="bi bi-people-fill"></i> Benutzerverwaltung</h2>
+
+    @* ===== FORMULAR: Neuen Benutzer anlegen ===== *@
+    @* Felder: E-Mail | Passwort | Rolle (Dropdown) | Button "Anlegen" (POST /api/usermanagement) *@
+    <div class="card p-3 mb-4 border-warning shadow-sm">
+        <h5><i class="bi bi-person-plus-fill"></i> Neuen Benutzer anlegen</h5>
+        <div class="row g-2 mt-2">
+            <div class="col-md-4">
+                @* Eingabefeld: E-Mail-Adresse *@
+                <input @bind="newUser.Email" type="email" class="form-control" placeholder="E-Mail Adresse" />
+            </div>
+            <div class="col-md-3">
+                @* Eingabefeld: Passwort (maskiert) *@
+                <input @bind="newUser.Password" type="password" class="form-control" placeholder="Sicheres Passwort" />
+            </div>
+            <div class="col-md-3">
+                @* Dropdown: Rolle auswählen (Admin / PenTester / User) *@
+                <select @bind="newUser.Role" class="form-select">
+                    <option value="">Rolle wählen...</option>
+                    <option value="Admin">Admin</option>
+                    <option value="PenTester">PenTester</option>
+                    <option value="User">User</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                @* Button "Anlegen": validiert Felder, dann POST /api/usermanagement *@
+                <button class="btn btn-warning w-100" @onclick="AddUser">
+                    <i class="bi bi-save"></i> Anlegen
+                </button>
+            </div>
+        </div>
+    </div>
+
+    @* ===== TABELLE: Alle Benutzer ===== *@
+    @* Spalten: E-Mail | Rolle (farbige Badges) | Aktion (Löschen-Button) *@
+    <div class="card shadow-sm">
+        <div class="card-body p-0">
+            <table class="table table-hover mb-0">
+                <thead class="table-dark">
+                    <tr>
+                        <th>E-Mail</th>
+                        <th>Rolle</th>
+                        <th class="text-end">Aktion</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (users == null)
+                    {
+                        @* Ladeplatzhalter solange GET /api/usermanagement noch läuft *@
+                        <tr><td colspan="3" class="text-center p-3">Lade Benutzer...</td></tr>
+                    }
+                    else if (!users.Any())
+                    {
+                        <tr><td colspan="3" class="text-center p-3">Keine Benutzer gefunden.</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var u in users)
+                        {
+                            <tr>
+                                <td class="align-middle"><strong>@u.Email</strong></td>
+                                <td class="align-middle">
+                                    @* Badge: rot=Admin, blau=PenTester, grau=sonstige Rollen *@
+                                    @if (u.Role == "Admin")
+                                    {
+                                        <span class="badge bg-danger">Admin</span>
+                                    }
+                                    else if (u.Role == "PenTester")
+                                    {
+                                        <span class="badge bg-info text-dark">PenTester</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">@u.Role</span>
+                                    }
+                                </td>
+                                <td class="text-end align-middle">
+                                    @* Button "Löschen": DELETE /api/usermanagement/{id} *@
+                                    @* Hinweis: kein clientseitiger Self-Delete-Schutz *@
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteUser(u.Id)">
+                                        🗑️ Löschen
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<UserDto>? users;
+    private CreateUserRequest newUser = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsers();
+    }
+
+    private async Task LoadUsers()
+    {
+        try
+        {
+            users = await Http.GetFromJsonAsync<List<UserDto>>("api/usermanagement");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Fehler beim Laden der Benutzer: {ex.Message}");
+        }
+    }
+
+    private async Task AddUser()
+    {
+        if (string.IsNullOrWhiteSpace(newUser.Email) || string.IsNullOrWhiteSpace(newUser.Password) || string.IsNullOrWhiteSpace(newUser.Role))
+            return;
+
+        await Http.PostAsJsonAsync("api/usermanagement", newUser);
+        newUser = new CreateUserRequest();
+        await LoadUsers();
+    }
+
+    private async Task DeleteUser(string id)
+    {
+        await Http.DeleteAsync($"api/usermanagement/{id}");
+        await LoadUsers();
+    }
+}

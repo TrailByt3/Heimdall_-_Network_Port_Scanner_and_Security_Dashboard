@@ -1,0 +1,288 @@
+﻿@page "/admin/targets"
+@attribute [Authorize(Policy = "AdminOnly")]
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<div class="container mt-4">
+    <h2 class="text-primary mb-4"><i class="bi bi-shield-lock-fill"></i> Admin Control Center</h2>
+
+    @* ===== FEHLERANZEIGE: zentrale Fehlermeldung für alle API-Aktionen ===== *@
+    @if (!string.IsNullOrEmpty(serverErrorMessage))
+    {
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <strong>Halt!</strong> @serverErrorMessage
+            @* X-Button schließt den Alert (setzt serverErrorMessage auf null) *@
+            <button type="button" class="btn-close" @onclick="() => serverErrorMessage = null"></button>
+        </div>
+    }
+
+    @* ===== TAB-NAVIGATION: Ziele / Ports ===== *@
+    <ul class="nav nav-tabs mb-4">
+        <li class="nav-item">
+            @* Tab "Ziele": aktiv wenn activeTab == "targets" *@
+            <button class="nav-link @(activeTab == "targets" ? "active" : "")" @onclick="@(() => activeTab = "targets")">Ziele</button>
+        </li>
+        <li class="nav-item">
+            @* Tab "Ports": aktiv wenn activeTab == "ports" *@
+            <button class="nav-link @(activeTab == "ports" ? "active" : "")" @onclick="@(() => activeTab = "ports")">Ports</button>
+        </li>
+    </ul>
+
+    <div class="tab-content">
+        @if (activeTab == "targets")
+        {
+            @* ===== TAB ZIELE ===== *@
+
+            @* FORMULAR: Neues Ziel hinzufügen (IP + Name + Speichern-Button) *@
+            <div class="card p-3 mb-4 border-success shadow-sm">
+                <h5>Neues Ziel hinzufügen</h5>
+                <EditForm Model="@targetModel" OnValidSubmit="AddTarget">
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            @* Pflichtfeld: IP-Adresse *@
+                            <InputText @bind-Value="targetModel.IpAddress" class="form-control" placeholder="IP (z.B. 192.168.1.1)" />
+                        </div>
+                        <div class="col-md-5">
+                            @* Optional: Name/Kommentar *@
+                            <InputText @bind-Value="targetModel.Name" class="form-control" placeholder="Name/Kommentar" />
+                        </div>
+                        <div class="col-md-3">
+                            @* Button "Speichern": POST /api/targets *@
+                            <button type="submit" class="btn btn-success w-100">Speichern</button>
+                        </div>
+                    </div>
+                </EditForm>
+            </div>
+
+            @* LISTE: Alle vorhandenen Scan-Ziele mit Löschen-Button *@
+            @* Jeder Listeneintrag: ID-Badge | Name (IP) | Button "Löschen" (DELETE /api/targets/{id}) *@
+            <ul class="list-group shadow-sm">
+                @foreach (var t in targets ?? new())
+                {
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="badge bg-secondary me-2">ID: @t.Id</span>
+                            <strong>@t.Name</strong> <span class="text-muted ms-2">(@t.IpAddress)</span>
+                        </div>
+                        <button class="btn btn-outline-danger" @onclick="() => DeleteTarget(t.Id)">
+                            Löschen 🗑️
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            @* ===== TAB PORTS ===== *@
+
+            @* FORMULAR: Neuen Port konfigurieren *@
+            <div class="card p-4 mb-4 border-primary shadow-sm">
+                <h5 class="mb-3"><i class="bi bi-plus-circle me-2 text-primary"></i>Neuen Port konfigurieren</h5>
+                <EditForm Model="@portModel" OnValidSubmit="AddPort">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small">Portnummer</label>
+                            <InputNumber @bind-Value="portModel.PortNumber" class="form-control" placeholder="z.B. 443" />
+                        </div>
+                        <div class="col-md-5 d-flex align-items-center gap-3 mt-3">
+                            <div class="form-check form-switch mb-0">
+                                <InputCheckbox @bind-Value="portModel.IsCritical" class="form-check-input" id="criticalSwitch" />
+                                <label class="form-check-label fw-semibold" for="criticalSwitch">
+                                    <span class="badge @(portModel.IsCritical ? "bg-danger" : "bg-secondary")">
+                                        <i class="bi @(portModel.IsCritical ? "bi-exclamation-triangle-fill" : "bi-shield") me-1"></i>
+                                        @(portModel.IsCritical ? "Kritisch" : "Unkritisch")
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <button type="submit" class="btn btn-primary w-100">
+                                <i class="bi bi-plus-lg me-1"></i>Hinzufügen
+                            </button>
+                        </div>
+                    </div>
+                </EditForm>
+            </div>
+
+            @* KRITISCHE PORTS *@
+
+            @if ((ports ?? new()).Any(p => p.IsCritical))
+            {
+                <h6 class="text-danger mb-2"><i class="bi bi-exclamation-triangle-fill me-2"></i>Kritische Ports</h6>
+                <div class="row g-3 mb-4">
+                    @foreach (var p in (ports ?? new()).Where(p => p.IsCritical))
+                    {
+                        <div class="col-md-3">
+                            <div class="card p-3 border-danger shadow-sm h-100" style="border-width:2px!important">
+                                <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <div>
+                                        <span class="h5 m-0 text-danger fw-bold">Port @p.PortNumber</span>
+                                        <div><small class="text-muted">@GetPortName(p.PortNumber)</small></div>
+                                    </div>
+                                    <span class="badge bg-danger"><i class="bi bi-exclamation-triangle-fill"></i></span>
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center mt-auto">
+                                    <div class="form-check form-switch mb-0" title="Als unkritisch markieren">
+                                        <input class="form-check-input" type="checkbox" role="switch"
+                                               checked="@p.IsCritical"
+                                               @onchange="@(async (e) => await ToggleCriticalStatus(p, (bool)(e.Value ?? false)))" />
+                                    </div>
+                                    <button class="btn btn-link text-danger p-0" @onclick="() => DeletePort(p.Id)" title="Port löschen">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            @* UNKRITISCHE PORTS *@
+            @if ((ports ?? new()).Any(p => !p.IsCritical))
+            {
+                <h6 class="text-secondary mb-2"><i class="bi bi-shield me-2"></i>Überwachte Ports</h6>
+                <div class="row g-3">
+                    @foreach (var p in (ports ?? new()).Where(p => !p.IsCritical))
+                    {
+                        <div class="col-md-3">
+                            <div class="card p-3 shadow-sm h-100">
+                                <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <div>
+                                        <span class="h5 m-0 text-primary">Port @p.PortNumber</span>
+                                        <div><small class="text-muted">@GetPortName(p.PortNumber)</small></div>
+                                    </div>
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center mt-auto">
+                                    <div class="form-check form-switch mb-0" title="Als kritisch markieren">
+                                        <input class="form-check-input" type="checkbox" role="switch"
+                                               checked="@p.IsCritical"
+                                               @onchange="@(async (e) => await ToggleCriticalStatus(p, (bool)(e.Value ?? false)))" />
+                                    </div>
+                                    <button class="btn btn-link text-danger p-0" @onclick="() => DeletePort(p.Id)" title="Port löschen">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private string activeTab = "targets";
+    private string? serverErrorMessage;
+
+    private ScanTargets targetModel = new();
+    private ScanPorts portModel = new();
+
+    private List<ScanTargets>? targets;
+    private List<ScanPorts>? ports;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTargets();
+        await LoadPorts();
+    }
+
+    private async Task LoadTargets() => targets = await Http.GetFromJsonAsync<List<ScanTargets>>("api/targets");
+    private async Task LoadPorts() => ports = await Http.GetFromJsonAsync<List<ScanPorts>>("api/ports");
+
+    private async Task AddTarget()
+    {
+        serverErrorMessage = null;
+        var response = await Http.PostAsJsonAsync("api/targets", targetModel);
+
+        if (response.IsSuccessStatusCode)
+        {
+            targetModel = new();
+            await LoadTargets();
+        }
+        else
+        {
+            serverErrorMessage = await response.Content.ReadAsStringAsync();
+        }
+    }
+
+    private async Task AddPort()
+    {
+        serverErrorMessage = null;
+
+        if (ports != null && ports.Any(p => p.PortNumber == portModel.PortNumber))
+        {
+            serverErrorMessage = $"Der Port {portModel.PortNumber} ist bereits konfiguriert.";
+            return;
+        }
+
+        var response = await Http.PostAsJsonAsync("api/ports", portModel);
+        
+        if (response.IsSuccessStatusCode)
+        {
+            portModel = new ScanPorts { IsCritical = false };
+            await LoadPorts();
+        }
+        else
+        {
+            serverErrorMessage = await response.Content.ReadAsStringAsync();
+        }
+    }
+
+    private async Task ToggleCriticalStatus(ScanPorts port, bool isCritical)
+    {
+        port.IsCritical = isCritical;
+        serverErrorMessage = null;
+
+        var response = await Http.PutAsJsonAsync($"api/ports/{port.Id}", port);
+        
+        if (!response.IsSuccessStatusCode)
+        {
+            serverErrorMessage = "Fehler beim Aktualisieren des Ports.";
+            await LoadPorts();
+        }
+    }
+
+    private async Task DeleteTarget(int id)
+    {
+        if (await JS.InvokeAsync<bool>("confirm", "Ziel wirklich löschen?"))
+        {
+            await Http.DeleteAsync($"api/targets/{id}");
+            await LoadTargets();
+        }
+    }
+
+    private async Task DeletePort(int id)
+    {
+        await Http.DeleteAsync($"api/ports/{id}");
+        await LoadPorts();
+    }
+
+    private static string GetPortName(int port) => port switch
+    {
+        21 => "FTP",
+        22 => "SSH",
+        23 => "Telnet",
+        25 => "SMTP",
+        53 => "DNS",
+        80 => "HTTP",
+        110 => "POP3",
+        143 => "IMAP",
+        443 => "HTTPS",
+        445 => "SMB",
+        1025 => "SMTP alt.",
+        1433 => "MSSQL",
+        1443 => "MSSQL alt.",
+        3306 => "MySQL",
+        3389 => "RDP",
+        5432 => "PostgreSQL",
+        6379 => "Redis",
+        8025 => "Mailhog UI",
+        8080 => "HTTP alt.",
+        8443 => "HTTPS alt.",
+        8888 => "Jupyter",
+        9929 => "nping-echo",
+        31337 => "Elite",
+        _ => "Custom"
+    };
+}

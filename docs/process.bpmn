@@ -1,0 +1,356 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" targetNamespace="http://heimdall.security" exporter="bpmn-js (https://demo.bpmn.io)" exporterVersion="18.13.2">
+  <collaboration id="Collaboration_Heimdall">
+    <participant id="Pool_Agent" name="Heimdall.Agent (BackgroundService)" processRef="Process_Agent" />
+    <participant id="Pool_Server" name="Heimdall.Server (ASP.NET Core API)" processRef="Process_Server" />
+    <participant id="Pool_Client" name="Heimdall.Client (Blazor WASM)" processRef="Process_Client" />
+    <messageFlow id="mf_results" name="Scan-Ergebnisse (REST / X-API-Key)" sourceRef="Task_SendResults" targetRef="Task_ReceiveResults" />
+    <messageFlow id="mf_alert" name="SignalR-Alert (kritischer Port)" sourceRef="Task_SignalRBroadcast" targetRef="Task_ReceiveAlert" />
+    <messageFlow id="mf_manual" name="Manueller Scan-Trigger (REST POST)" sourceRef="Task_ManualTrigger" targetRef="Task_AgentReceiveTrigger" />
+  </collaboration>
+  <process id="Process_Agent" isExecutable="false">
+    <startEvent id="Start_Timer" name="Scan-Intervall&#10;abgelaufen (5 Min.)">
+      <outgoing>sf_a0</outgoing>
+      <timerEventDefinition id="TimerDef_1" />
+    </startEvent>
+    <exclusiveGateway id="GW_AgentMerge" name="Scan&#10;starten">
+      <incoming>sf_a0</incoming>
+      <incoming>sf_a0c</incoming>
+      <outgoing>sf_a1</outgoing>
+    </exclusiveGateway>
+    <intermediateCatchEvent id="Task_AgentReceiveTrigger" name="Manuellen Trigger&#10;empfangen">
+      <outgoing>sf_a0c</outgoing>
+      <messageEventDefinition id="MsgDef_AgentTrigger" />
+    </intermediateCatchEvent>
+    <serviceTask id="Task_LoadTargets" name="Ziele &#38; Ports&#10;von API laden">
+      <incoming>sf_a1</incoming>
+      <outgoing>sf_a2</outgoing>
+    </serviceTask>
+    <serviceTask id="Task_TCPScan" name="TCP-Scan durchführen&#10;(TcpClient pro Port)">
+      <incoming>sf_a2</incoming>
+      <outgoing>sf_a3</outgoing>
+    </serviceTask>
+    <serviceTask id="Task_SendResults" name="Ergebnisse per&#10;REST API senden&#10;(X-API-Key)">
+      <incoming>sf_a3</incoming>
+      <outgoing>sf_a4</outgoing>
+    </serviceTask>
+    <sequenceFlow id="sf_a0" sourceRef="Start_Timer" targetRef="GW_AgentMerge" />
+    <sequenceFlow id="sf_a0c" sourceRef="Task_AgentReceiveTrigger" targetRef="GW_AgentMerge" />
+    <sequenceFlow id="sf_a1" sourceRef="GW_AgentMerge" targetRef="Task_LoadTargets" />
+    <sequenceFlow id="sf_a2" sourceRef="Task_LoadTargets" targetRef="Task_TCPScan" />
+    <sequenceFlow id="sf_a3" sourceRef="Task_TCPScan" targetRef="Task_SendResults" />
+    <sequenceFlow id="sf_a4" sourceRef="Task_SendResults" targetRef="End_Agent" />
+    <endEvent id="End_Agent" name="Scan abgeschlossen">
+      <incoming>sf_a4</incoming>
+    </endEvent>
+  </process>
+  <process id="Process_Server" isExecutable="false">
+    <startEvent id="Start_Server" name="Scan-Ergebnisse&#10;empfangen">
+      <outgoing>sf_s1</outgoing>
+      <messageEventDefinition id="MsgDef_ServerStart" />
+    </startEvent>
+    <sequenceFlow id="sf_s1" sourceRef="Start_Server" targetRef="Task_ReceiveResults" />
+    <sequenceFlow id="sf_s2" sourceRef="Task_ReceiveResults" targetRef="GW_Critical" />
+    <sequenceFlow id="sf_s3_yes" name="Ja" sourceRef="GW_Critical" targetRef="Task_SignalRBroadcast" />
+    <sequenceFlow id="sf_s3_no" name="Nein" sourceRef="GW_Critical" targetRef="End_Server_OK" />
+    <sequenceFlow id="sf_s4" sourceRef="Task_SignalRBroadcast" targetRef="End_Server_Alert" />
+    <serviceTask id="Task_SignalRBroadcast" name="SignalR-Alert&#10;an alle Clients senden">
+      <incoming>sf_s3_yes</incoming>
+      <outgoing>sf_s4</outgoing>
+    </serviceTask>
+    <exclusiveGateway id="GW_Critical" name="Kritischer Port&#10;offen?">
+      <incoming>sf_s2</incoming>
+      <outgoing>sf_s3_yes</outgoing>
+      <outgoing>sf_s3_no</outgoing>
+    </exclusiveGateway>
+    <endEvent id="End_Server_OK" name="Ergebnis gespeichert&#10;(kein Alert)">
+      <incoming>sf_s3_no</incoming>
+    </endEvent>
+    <endEvent id="End_Server_Alert" name="Alert&#10;gesendet">
+      <incoming>sf_s4</incoming>
+      <messageEventDefinition id="MsgDef_AlertEnd" />
+    </endEvent>
+    <serviceTask id="Task_ReceiveResults" name="Ergebnisse validieren&#10;&#38; speichern&#10;(EF Core → SQL Server)">
+      <incoming>sf_s1</incoming>
+      <outgoing>sf_s2</outgoing>
+    </serviceTask>
+  </process>
+  <process id="Process_Client" isExecutable="false">
+    <startEvent id="Start_Client" name="Nutzer öffnet&#10;Dashboard">
+      <outgoing>sf_c1</outgoing>
+    </startEvent>
+    <userTask id="Task_ViewDashboard" name="Scan-Historie &#38;&#10;Donut-Diagramm ansehen">
+      <incoming>sf_c1</incoming>
+      <outgoing>sf_c2</outgoing>
+    </userTask>
+    <exclusiveGateway id="GW_UserAction" name="Gewählte&#10;Aktion?">
+      <incoming>sf_c2</incoming>
+      <outgoing>sf_c3a</outgoing>
+      <outgoing>sf_c3b</outgoing>
+      <outgoing>sf_c3c</outgoing>
+    </exclusiveGateway>
+    <intermediateCatchEvent id="Task_ReceiveAlert" name="Echtzeit-Alert&#10;empfangen &#38; anzeigen">
+      <incoming>sf_c3c</incoming>
+      <outgoing>sf_c4c</outgoing>
+      <messageEventDefinition id="MsgDef_ClientAlert" />
+    </intermediateCatchEvent>
+    <endEvent id="End_Client" name="Aktion&#10;abgeschlossen">
+      <incoming>sf_c5</incoming>
+    </endEvent>
+    <exclusiveGateway id="GW_ClientJoin" name="">
+      <incoming>sf_c4a</incoming>
+      <incoming>sf_c4b</incoming>
+      <incoming>sf_c4c</incoming>
+      <outgoing>sf_c5</outgoing>
+    </exclusiveGateway>
+    <userTask id="Task_ManualTrigger" name="Manuellen Scan&#10;auslösen">
+      <incoming>sf_c3a</incoming>
+      <outgoing>sf_c4a</outgoing>
+    </userTask>
+    <userTask id="Task_ManageUsers" name="Benutzer anlegen /&#10;löschen / Rolle zuweisen&#10;[nur Admin]">
+      <incoming>sf_c3b</incoming>
+      <outgoing>sf_c4b</outgoing>
+    </userTask>
+    <sequenceFlow id="sf_c1" sourceRef="Start_Client" targetRef="Task_ViewDashboard" />
+    <sequenceFlow id="sf_c2" sourceRef="Task_ViewDashboard" targetRef="GW_UserAction" />
+    <sequenceFlow id="sf_c3a" name="Scan auslösen [PenTester / Admin]" sourceRef="GW_UserAction" targetRef="Task_ManualTrigger" />
+    <sequenceFlow id="sf_c3b" name="Benutzer-verwaltung [Admin]" sourceRef="GW_UserAction" targetRef="Task_ManageUsers" />
+    <sequenceFlow id="sf_c3c" name="Alert empfangen [alle Rollen]" sourceRef="GW_UserAction" targetRef="Task_ReceiveAlert" />
+    <sequenceFlow id="sf_c4c" sourceRef="Task_ReceiveAlert" targetRef="GW_ClientJoin" />
+    <sequenceFlow id="sf_c5" sourceRef="GW_ClientJoin" targetRef="End_Client" />
+    <sequenceFlow id="sf_c4a" sourceRef="Task_ManualTrigger" targetRef="GW_ClientJoin" />
+    <sequenceFlow id="sf_c4b" sourceRef="Task_ManageUsers" targetRef="GW_ClientJoin" />
+  </process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collaboration_Heimdall">
+      <bpmndi:BPMNShape id="Sh_Pool_Agent" bpmnElement="Pool_Agent" isHorizontal="true">
+        <dc:Bounds x="150" y="80" width="1600" height="230" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Start_Timer" bpmnElement="Start_Timer">
+        <dc:Bounds x="234" y="177" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_AgentMerge" bpmnElement="GW_AgentMerge" isMarkerVisible="true">
+        <dc:Bounds x="355" y="170" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="363" y="136" width="34" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_AgentReceiveTrigger" bpmnElement="Task_AgentReceiveTrigger">
+        <dc:Bounds x="362" y="262" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="262" y="266" width="90" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_LoadTargets" bpmnElement="Task_LoadTargets">
+        <dc:Bounds x="470" y="155" width="170" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_TCPScan" bpmnElement="Task_TCPScan">
+        <dc:Bounds x="710" y="155" width="170" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_SendResults" bpmnElement="Task_SendResults">
+        <dc:Bounds x="950" y="155" width="180" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Agent" bpmnElement="End_Agent">
+        <dc:Bounds x="1422" y="177" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1403" y="213" width="74" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Ed_sf_a0" bpmnElement="sf_a0">
+        <di:waypoint x="270" y="195" />
+        <di:waypoint x="355" y="195" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a0c" bpmnElement="sf_a0c">
+        <di:waypoint x="380" y="262" />
+        <di:waypoint x="380" y="220" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a1" bpmnElement="sf_a1">
+        <di:waypoint x="405" y="195" />
+        <di:waypoint x="470" y="195" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a2" bpmnElement="sf_a2">
+        <di:waypoint x="640" y="195" />
+        <di:waypoint x="710" y="195" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a3" bpmnElement="sf_a3">
+        <di:waypoint x="880" y="195" />
+        <di:waypoint x="950" y="195" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a4" bpmnElement="sf_a4">
+        <di:waypoint x="1130" y="195" />
+        <di:waypoint x="1422" y="195" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Sh_Pool_Server" bpmnElement="Pool_Server" isHorizontal="true">
+        <dc:Bounds x="150" y="340" width="1600" height="340" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Start_Server" bpmnElement="Start_Server">
+        <dc:Bounds x="234" y="437" width="36" height="36" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_SignalR" bpmnElement="Task_SignalRBroadcast">
+        <dc:Bounds x="945" y="415" width="190" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_Critical" bpmnElement="GW_Critical" isMarkerVisible="true">
+        <dc:Bounds x="705" y="430" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="694" y="392.5" width="71" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_OK" bpmnElement="End_Server_OK">
+        <dc:Bounds x="712" y="512" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="701" y="548" width="58" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Alert" bpmnElement="End_Server_Alert">
+        <dc:Bounds x="1422" y="437" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1417" y="473" width="47" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_ReceiveResults" bpmnElement="Task_ReceiveResults">
+        <dc:Bounds x="425" y="415" width="210" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Ed_sf_s1" bpmnElement="sf_s1">
+        <di:waypoint x="270" y="455" />
+        <di:waypoint x="425" y="455" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s2" bpmnElement="sf_s2">
+        <di:waypoint x="635" y="455" />
+        <di:waypoint x="705" y="455" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s3_yes" bpmnElement="sf_s3_yes">
+        <di:waypoint x="755" y="455" />
+        <di:waypoint x="945" y="455" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="827" y="435" width="12" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s3_no" bpmnElement="sf_s3_no">
+        <di:waypoint x="730" y="480" />
+        <di:waypoint x="730" y="512" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="739" y="488" width="23" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s4" bpmnElement="sf_s4">
+        <di:waypoint x="1135" y="455" />
+        <di:waypoint x="1422" y="455" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Sh_Pool_Client" bpmnElement="Pool_Client" isHorizontal="true">
+        <dc:Bounds x="150" y="720" width="1600" height="360" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Start_Client" bpmnElement="Start_Client">
+        <dc:Bounds x="234" y="882" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="220" y="918" width="64" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_ViewDash" bpmnElement="Task_ViewDashboard">
+        <dc:Bounds x="320" y="860" width="180" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_UserAction" bpmnElement="GW_UserAction" isMarkerVisible="true">
+        <dc:Bounds x="560" y="875" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="526" y="856" width="47" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_ReceiveAlert" bpmnElement="Task_ReceiveAlert">
+        <dc:Bounds x="752" y="982" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="737" y="1018" width="67" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Client" bpmnElement="End_Client">
+        <dc:Bounds x="1422" y="882" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1403" y="918" width="74" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_ClientJoin" bpmnElement="GW_ClientJoin" isMarkerVisible="true">
+        <dc:Bounds x="1265" y="875" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_ManualTrigger" bpmnElement="Task_ManualTrigger">
+        <dc:Bounds x="950" y="770" width="180" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_ManageUsers" bpmnElement="Task_ManageUsers">
+        <dc:Bounds x="950" y="870" width="180" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Ed_sf_c1" bpmnElement="sf_c1">
+        <di:waypoint x="270" y="900" />
+        <di:waypoint x="320" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c2" bpmnElement="sf_c2">
+        <di:waypoint x="500" y="900" />
+        <di:waypoint x="560" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c3a" bpmnElement="sf_c3a">
+        <di:waypoint x="585" y="875" />
+        <di:waypoint x="585" y="810" />
+        <di:waypoint x="950" y="810" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="643" y="760" width="73" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c3b" bpmnElement="sf_c3b">
+        <di:waypoint x="610" y="900" />
+        <di:waypoint x="950" y="900" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="653" y="850" width="53" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c3c" bpmnElement="sf_c3c">
+        <di:waypoint x="585" y="925" />
+        <di:waypoint x="585" y="1000" />
+        <di:waypoint x="752" y="1000" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="639" y="966" width="81" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c4c" bpmnElement="sf_c4c">
+        <di:waypoint x="788" y="1000" />
+        <di:waypoint x="1290" y="1000" />
+        <di:waypoint x="1290" y="925" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c5" bpmnElement="sf_c5">
+        <di:waypoint x="1315" y="900" />
+        <di:waypoint x="1422" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c4a" bpmnElement="sf_c4a">
+        <di:waypoint x="1130" y="810" />
+        <di:waypoint x="1290" y="810" />
+        <di:waypoint x="1290" y="875" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_c4b" bpmnElement="sf_c4b">
+        <di:waypoint x="1130" y="900" />
+        <di:waypoint x="1265" y="900" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_mf_results" bpmnElement="mf_results">
+        <di:waypoint x="1040" y="235" />
+        <di:waypoint x="1040" y="380" />
+        <di:waypoint x="357" y="380" />
+        <di:waypoint x="357" y="455" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="621" y="340" width="85" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_mf_alert" bpmnElement="mf_alert">
+        <di:waypoint x="990" y="495" />
+        <di:waypoint x="990" y="750" />
+        <di:waypoint x="770" y="750" />
+        <di:waypoint x="770" y="982" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="912" y="580" width="75" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_mf_manual" bpmnElement="mf_manual">
+        <di:waypoint x="1040" y="770" />
+        <di:waypoint x="1040" y="670" />
+        <di:waypoint x="380" y="670" />
+        <di:waypoint x="380" y="298" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="579" y="630" width="81" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>

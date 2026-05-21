@@ -1,0 +1,44 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      SA_PASSWORD: "${DB_PASSWORD}"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1433:1433"
+    volumes:
+      - heimdall_db:/var/opt/mssql
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "${DB_PASSWORD}", "-Q", "SELECT 1"]
+      interval: 10s
+      retries: 10
+
+  server:
+    build:
+      context: .
+      dockerfile: Heimdall.Server/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_URLS: "http://+:8080"
+      ConnectionStrings__DefaultConnection: "Server=db;Database=HeimdallDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;"
+      InitialAdmin__Email: "${ADMIN_EMAIL}"
+      InitialAdmin__Password: "${ADMIN_PASSWORD}"
+      AgentSettings__ApiKey: "${AGENT_API_KEY}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  agent:
+    build:
+      context: .
+      dockerfile: Heimdall.Agent/Dockerfile
+    environment:
+      AgentSettings__ServerUrl: "http://server:8080/"
+      AgentSettings__ApiKey: "${AGENT_API_KEY}"
+      AgentSettings__ScanIntervalMinutes: "5"
+    depends_on:
+      - server
+
+volumes:
+  heimdall_db:

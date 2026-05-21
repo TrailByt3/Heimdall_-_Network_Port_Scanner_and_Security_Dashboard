@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions
+  xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+  targetNamespace="http://heimdall.sicherheit"
+  exporter="bpmn.io"
+  exporterVersion="17">
+
+  <!-- ================================================================
+       COLLABORATION
+       ================================================================ -->
+  <collaboration id="Collab_Heimdall">
+    <participant id="Pool_Agent"     name="Überwachungs-Agent (Hintergrundprozess)" processRef="Proc_Agent"/>
+    <participant id="Pool_Server"    name="Sicherheits-Plattform (Server)"           processRef="Proc_Server"/>
+    <participant id="Pool_Dashboard" name="Nutzer-Dashboard"                          processRef="Proc_Dashboard"/>
+
+    <messageFlow id="mf_ergebnisse" name="Scan-Ergebnisse (gesicherter Kanal)"
+                 sourceRef="Task_ErgebnisseSenden"    targetRef="Task_ErgebnisseEmpfangen"/>
+    <messageFlow id="mf_warnung"    name="Echtzeit-Warnung (kritischer Port)"
+                 sourceRef="Task_WarnungSenden"        targetRef="Catch_WarnungEmpfangen"/>
+    <messageFlow id="mf_trigger"    name="Manueller Scan-Auftrag"
+                 sourceRef="Task_ManuellerScan"        targetRef="Catch_ManuellerTrigger"/>
+  </collaboration>
+
+  <!-- ================================================================
+       POOL 1 – ÜBERWACHUNGS-AGENT
+       ================================================================ -->
+  <process id="Proc_Agent" isExecutable="false">
+    <startEvent id="Start_Intervall" name="Überwachungs-Intervall&#10;abgelaufen">
+      <outgoing>sf_a0</outgoing>
+      <timerEventDefinition id="td_intervall"/>
+    </startEvent>
+    <intermediateCatchEvent id="Catch_ManuellerTrigger" name="Manuellen Scan-Auftrag&#10;empfangen">
+      <outgoing>sf_a0b</outgoing>
+      <messageEventDefinition id="md_trigger"/>
+    </intermediateCatchEvent>
+    <exclusiveGateway id="GW_AgentStart" name="Scan-Auslöser?">
+      <incoming>sf_a0</incoming>
+      <incoming>sf_a0b</incoming>
+      <outgoing>sf_a1</outgoing>
+    </exclusiveGateway>
+    <serviceTask id="Task_ZieleLaden" name="Scan-Ziele und&#10;Ports laden">
+      <incoming>sf_a1</incoming>
+      <outgoing>sf_a2</outgoing>
+    </serviceTask>
+    <serviceTask id="Task_ScanAusfuehren" name="Schwachstellen-Scan&#10;ausführen">
+      <incoming>sf_a2</incoming>
+      <outgoing>sf_a3</outgoing>
+    </serviceTask>
+    <serviceTask id="Task_ErgebnisseSenden" name="Scan-Ergebnisse&#10;übermitteln">
+      <incoming>sf_a3</incoming>
+      <outgoing>sf_a4</outgoing>
+    </serviceTask>
+    <endEvent id="End_Agent" name="Scan abgeschlossen">
+      <incoming>sf_a4</incoming>
+    </endEvent>
+    <sequenceFlow id="sf_a0"  sourceRef="Start_Intervall"        targetRef="GW_AgentStart"/>
+    <sequenceFlow id="sf_a0b" sourceRef="Catch_ManuellerTrigger" targetRef="GW_AgentStart"/>
+    <sequenceFlow id="sf_a1"  sourceRef="GW_AgentStart"          targetRef="Task_ZieleLaden"/>
+    <sequenceFlow id="sf_a2"  sourceRef="Task_ZieleLaden"        targetRef="Task_ScanAusfuehren"/>
+    <sequenceFlow id="sf_a3"  sourceRef="Task_ScanAusfuehren"    targetRef="Task_ErgebnisseSenden"/>
+    <sequenceFlow id="sf_a4"  sourceRef="Task_ErgebnisseSenden"  targetRef="End_Agent"/>
+  </process>
+
+  <!-- ================================================================
+       POOL 2 – SICHERHEITS-PLATTFORM
+       ================================================================ -->
+  <process id="Proc_Server" isExecutable="false">
+    <startEvent id="Start_Server" name="Scan-Ergebnisse&#10;empfangen">
+      <outgoing>sf_s1</outgoing>
+      <messageEventDefinition id="md_ergebnisse"/>
+    </startEvent>
+    <serviceTask id="Task_ErgebnisseEmpfangen" name="Ergebnisse prüfen&#10;und historisieren">
+      <incoming>sf_s1</incoming>
+      <outgoing>sf_s2</outgoing>
+    </serviceTask>
+    <exclusiveGateway id="GW_KritischerPort" name="Kritischer Port&#10;offen?">
+      <incoming>sf_s2</incoming>
+      <outgoing>sf_s3_ja</outgoing>
+      <outgoing>sf_s3_nein</outgoing>
+    </exclusiveGateway>
+    <serviceTask id="Task_WarnungSenden" name="Echtzeit-Warnung an&#10;aktive Nutzer senden">
+      <incoming>sf_s3_ja</incoming>
+      <outgoing>sf_s4</outgoing>
+    </serviceTask>
+    <endEvent id="End_Server_Warnung" name="Warnung übermittelt">
+      <incoming>sf_s4</incoming>
+      <messageEventDefinition id="md_warnung_end"/>
+    </endEvent>
+    <endEvent id="End_Server_OK" name="Vorgang abgeschlossen&#10;(kein Handlungsbedarf)">
+      <incoming>sf_s3_nein</incoming>
+    </endEvent>
+    <sequenceFlow id="sf_s1"      sourceRef="Start_Server"             targetRef="Task_ErgebnisseEmpfangen"/>
+    <sequenceFlow id="sf_s2"      sourceRef="Task_ErgebnisseEmpfangen" targetRef="GW_KritischerPort"/>
+    <sequenceFlow id="sf_s3_ja"   sourceRef="GW_KritischerPort"        targetRef="Task_WarnungSenden"    name="Ja"/>
+    <sequenceFlow id="sf_s3_nein" sourceRef="GW_KritischerPort"        targetRef="End_Server_OK"         name="Nein"/>
+    <sequenceFlow id="sf_s4"      sourceRef="Task_WarnungSenden"       targetRef="End_Server_Warnung"/>
+  </process>
+
+  <!-- ================================================================
+       POOL 3 – NUTZER-DASHBOARD (2 Lanes)
+       ================================================================ -->
+  <process id="Proc_Dashboard" isExecutable="false">
+    <laneSet id="LaneSet_Dashboard">
+      <lane id="Lane_Admin" name="Administrator">
+        <flowNodeRef>Start_Admin</flowNodeRef>
+        <flowNodeRef>Task_Benutzerverwaltung</flowNodeRef>
+        <flowNodeRef>End_Admin</flowNodeRef>
+      </lane>
+      <lane id="Lane_Analyst" name="IT-Security Analyst">
+        <flowNodeRef>Start_Analyst</flowNodeRef>
+        <flowNodeRef>GW_Aktion</flowNodeRef>
+        <flowNodeRef>Task_ScanHistorie</flowNodeRef>
+        <flowNodeRef>Task_ManuellerScan</flowNodeRef>
+        <flowNodeRef>Catch_WarnungEmpfangen</flowNodeRef>
+        <flowNodeRef>Task_JiraTicket</flowNodeRef>
+        <flowNodeRef>GW_Join</flowNodeRef>
+        <flowNodeRef>End_Analyst</flowNodeRef>
+      </lane>
+    </laneSet>
+
+    <!-- Lane Admin -->
+    <startEvent id="Start_Admin" name="Dashboard geöffnet">
+      <outgoing>sf_d_a1</outgoing>
+    </startEvent>
+    <userTask id="Task_Benutzerverwaltung" name="Benutzerkonto anlegen /&#10;löschen / Rolle zuweisen">
+      <incoming>sf_d_a1</incoming>
+      <outgoing>sf_d_a2</outgoing>
+    </userTask>
+    <endEvent id="End_Admin" name="Verwaltung abgeschlossen">
+      <incoming>sf_d_a2</incoming>
+    </endEvent>
+    <sequenceFlow id="sf_d_a1" sourceRef="Start_Admin"             targetRef="Task_Benutzerverwaltung"/>
+    <sequenceFlow id="sf_d_a2" sourceRef="Task_Benutzerverwaltung" targetRef="End_Admin"/>
+
+    <!-- Lane IT-Security Analyst -->
+    <startEvent id="Start_Analyst" name="Dashboard geöffnet">
+      <outgoing>sf_d_e1</outgoing>
+    </startEvent>
+    <exclusiveGateway id="GW_Aktion" name="Gewählte Aktion?">
+      <incoming>sf_d_e1</incoming>
+      <outgoing>sf_d_e2a</outgoing>
+      <outgoing>sf_d_e2b</outgoing>
+      <outgoing>sf_d_e2c</outgoing>
+    </exclusiveGateway>
+    <userTask id="Task_ScanHistorie" name="Scan-Historie &amp;&#10;Auswertungen einsehen">
+      <incoming>sf_d_e2a</incoming>
+      <outgoing>sf_d_e3a</outgoing>
+    </userTask>
+    <userTask id="Task_ManuellerScan" name="Manuellen Schwachstellen-&#10;Scan beauftragen">
+      <incoming>sf_d_e2b</incoming>
+      <outgoing>sf_d_e3b</outgoing>
+    </userTask>
+    <intermediateCatchEvent id="Catch_WarnungEmpfangen" name="Echtzeit-Warnung&#10;empfangen">
+      <incoming>sf_d_e2c</incoming>
+      <outgoing>sf_d_e3c</outgoing>
+      <messageEventDefinition id="md_warnung_catch"/>
+    </intermediateCatchEvent>
+    <userTask id="Task_JiraTicket" name="Incident-Ticket&#10;in JIRA erstellen">
+      <incoming>sf_d_e3c</incoming>
+      <outgoing>sf_d_e4c</outgoing>
+    </userTask>
+    <exclusiveGateway id="GW_Join" name="">
+      <incoming>sf_d_e3a</incoming>
+      <incoming>sf_d_e3b</incoming>
+      <incoming>sf_d_e4c</incoming>
+      <outgoing>sf_d_e5</outgoing>
+    </exclusiveGateway>
+    <endEvent id="End_Analyst" name="Aktion abgeschlossen">
+      <incoming>sf_d_e5</incoming>
+    </endEvent>
+    <sequenceFlow id="sf_d_e1"  sourceRef="Start_Analyst"          targetRef="GW_Aktion"/>
+    <sequenceFlow id="sf_d_e2a" sourceRef="GW_Aktion"              targetRef="Task_ScanHistorie"      name="Scan-Historie"/>
+    <sequenceFlow id="sf_d_e2b" sourceRef="GW_Aktion"              targetRef="Task_ManuellerScan"     name="Manueller Scan"/>
+    <sequenceFlow id="sf_d_e2c" sourceRef="GW_Aktion"              targetRef="Catch_WarnungEmpfangen" name="Alert empfangen"/>
+    <sequenceFlow id="sf_d_e3a" sourceRef="Task_ScanHistorie"      targetRef="GW_Join"/>
+    <sequenceFlow id="sf_d_e3b" sourceRef="Task_ManuellerScan"     targetRef="GW_Join"/>
+    <sequenceFlow id="sf_d_e3c" sourceRef="Catch_WarnungEmpfangen" targetRef="Task_JiraTicket"/>
+    <sequenceFlow id="sf_d_e4c" sourceRef="Task_JiraTicket"        targetRef="GW_Join"/>
+    <sequenceFlow id="sf_d_e5"  sourceRef="GW_Join"                targetRef="End_Analyst"/>
+  </process>
+
+  <!-- ================================================================
+       LAYOUT
+
+       Y-Zonen (Pool-Grenzen):
+         Pool Agent      y=80   h=240   Hauptlinie  cy=190
+         Gap A/S         y=320  ..379               mf_ergebnisse bei y=350
+         Pool Server     y=380  h=240   Hauptlinie  cy=480
+         Gap S/D         y=620  ..679               mf_warnung + mf_trigger bei y=650
+         Pool Dashboard  y=680  h=500
+           Lane Admin    y=680  h=200   cy=780
+           Lane Analyst  y=880  h=300
+             Branch oben (ScanHistorie)    cy=930
+             Branch mitte (ManuellerScan)  cy=1010
+             Branch unten (Alert+JIRA)     cy=1090
+
+       Message Flows (kreuzungsfrei, nur 90°-Kurven):
+         mf_ergebnisse : ErgebnisseSenden(S cx=1065,cy=230) → y=350 → cx=290 → Start_Server(N cy=380)
+         mf_warnung    : WarnungSenden(S cx=870,cy=520) → y=650 → cx=620 → Catch_Warnung(N cy=880)
+         mf_trigger    : ManuellerScan(N cx=590,cy=970) → y=650 → cx=270 → Catch_Trigger(S cy=320)
+       ================================================================ -->
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Collab_Heimdall">
+
+      <!-- ══ POOL AGENT  x=150 y=80 w=1600 h=240 ══ -->
+      <bpmndi:BPMNShape id="Sh_Pool_Agent" bpmnElement="Pool_Agent" isHorizontal="true">
+        <dc:Bounds x="150" y="80" width="1600" height="240"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Sh_Start_Intervall" bpmnElement="Start_Intervall">
+        <dc:Bounds x="252" y="172" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Catch_ManuellerTrigger" bpmnElement="Catch_ManuellerTrigger">
+        <dc:Bounds x="252" y="262" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_AgentStart" bpmnElement="GW_AgentStart" isMarkerVisible="true">
+        <dc:Bounds x="365" y="165" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_ZieleLaden" bpmnElement="Task_ZieleLaden">
+        <dc:Bounds x="480" y="150" width="170" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_ScanAusfuehren" bpmnElement="Task_ScanAusfuehren">
+        <dc:Bounds x="720" y="150" width="185" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_ErgebnisseSenden" bpmnElement="Task_ErgebnisseSenden">
+        <dc:Bounds x="970" y="150" width="190" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Agent" bpmnElement="End_Agent">
+        <dc:Bounds x="1242" y="172" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Ed_sf_a0" bpmnElement="sf_a0">
+        <di:waypoint x="270" y="190"/>
+        <di:waypoint x="365" y="190"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a0b" bpmnElement="sf_a0b">
+        <di:waypoint x="270" y="262"/>
+        <di:waypoint x="270" y="215"/>
+        <di:waypoint x="365" y="215"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a1" bpmnElement="sf_a1">
+        <di:waypoint x="415" y="190"/>
+        <di:waypoint x="480" y="190"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a2" bpmnElement="sf_a2">
+        <di:waypoint x="650" y="190"/>
+        <di:waypoint x="720" y="190"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a3" bpmnElement="sf_a3">
+        <di:waypoint x="905" y="190"/>
+        <di:waypoint x="970" y="190"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_a4" bpmnElement="sf_a4">
+        <di:waypoint x="1160" y="190"/>
+        <di:waypoint x="1242" y="190"/>
+      </bpmndi:BPMNEdge>
+
+      <!-- ══ POOL SERVER  x=150 y=380 w=1600 h=240 ══ -->
+      <bpmndi:BPMNShape id="Sh_Pool_Server" bpmnElement="Pool_Server" isHorizontal="true">
+        <dc:Bounds x="150" y="380" width="1600" height="240"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNShape id="Sh_Start_Server" bpmnElement="Start_Server">
+        <dc:Bounds x="272" y="462" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_ErgebnisseEmpfangen" bpmnElement="Task_ErgebnisseEmpfangen">
+        <dc:Bounds x="370" y="440" width="220" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_GW_KritischerPort" bpmnElement="GW_KritischerPort" isMarkerVisible="true">
+        <dc:Bounds x="660" y="455" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_WarnungSenden" bpmnElement="Task_WarnungSenden">
+        <dc:Bounds x="775" y="440" width="200" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Server_Warnung" bpmnElement="End_Server_Warnung">
+        <dc:Bounds x="1057" y="462" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Server_OK" bpmnElement="End_Server_OK">
+        <dc:Bounds x="667" y="540" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Ed_sf_s1" bpmnElement="sf_s1">
+        <di:waypoint x="308" y="480"/>
+        <di:waypoint x="370" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s2" bpmnElement="sf_s2">
+        <di:waypoint x="590" y="480"/>
+        <di:waypoint x="660" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s3_ja" bpmnElement="sf_s3_ja">
+        <di:waypoint x="710" y="480"/>
+        <di:waypoint x="775" y="480"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="729" y="458" width="15" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s3_nein" bpmnElement="sf_s3_nein">
+        <di:waypoint x="685" y="505"/>
+        <di:waypoint x="685" y="540"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="691" y="514" width="28" height="14"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_s4" bpmnElement="sf_s4">
+        <di:waypoint x="975" y="480"/>
+        <di:waypoint x="1057" y="480"/>
+      </bpmndi:BPMNEdge>
+
+      <!-- ══ POOL DASHBOARD  x=150 y=680 w=1600 h=500 ══ -->
+      <bpmndi:BPMNShape id="Sh_Pool_Dashboard" bpmnElement="Pool_Dashboard" isHorizontal="true">
+        <dc:Bounds x="150" y="680" width="1600" height="500"/>
+      </bpmndi:BPMNShape>
+
+      <!-- Lane Admin  y=680 h=200 -->
+      <bpmndi:BPMNShape id="Sh_Lane_Admin" bpmnElement="Lane_Admin" isHorizontal="true">
+        <dc:Bounds x="180" y="680" width="1570" height="200"/>
+      </bpmndi:BPMNShape>
+
+      <!-- Lane Analyst  y=880 h=300 -->
+      <bpmndi:BPMNShape id="Sh_Lane_Analyst" bpmnElement="Lane_Analyst" isHorizontal="true">
+        <dc:Bounds x="180" y="880" width="1570" height="300"/>
+      </bpmndi:BPMNShape>
+
+      <!-- Lane Admin Shapes  cy=780 -->
+      <bpmndi:BPMNShape id="Sh_Start_Admin" bpmnElement="Start_Admin">
+        <dc:Bounds x="272" y="762" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_Task_Benutzerverwaltung" bpmnElement="Task_Benutzerverwaltung">
+        <dc:Bounds x="370" y="740" width="220" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sh_End_Admin" bpmnElement="End_Admin">
+        <dc:Bounds x="672" y="762" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Ed_sf_d_a1" bpmnElement="sf_d_a1">
+        <di:waypoint x="308" y="780"/>
+        <di:waypoint x="370" y="780"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_a2" bpmnElement="sf_d_a2">
+        <di:waypoint x="590" y="780"/>
+        <di:waypoint x="672" y="780"/>
+      </bpmndi:BPMNEdge>
+
+      <!-- Lane Analyst Shapes -->
+      <!-- Start  cx=272 cy=1010 -->
+      <bpmndi:BPMNShape id="Sh_Start_Analyst" bpmnElement="Start_Analyst">
+        <dc:Bounds x="254" y="992" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <!-- GW Aktion  cx=380 cy=1010 -->
+      <bpmndi:BPMNShape id="Sh_GW_Aktion" bpmnElement="GW_Aktion" isMarkerVisible="true">
+        <dc:Bounds x="355" y="985" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <!-- Branch oben: ScanHistorie  x=470 y=890 w=200 h=80 cy=930 -->
+      <bpmndi:BPMNShape id="Sh_Task_ScanHistorie" bpmnElement="Task_ScanHistorie">
+        <dc:Bounds x="470" y="890" width="200" height="80"/>
+      </bpmndi:BPMNShape>
+      <!-- Branch mitte: ManuellerScan  x=470 y=970 w=200 h=80 cy=1010 -->
+      <bpmndi:BPMNShape id="Sh_Task_ManuellerScan" bpmnElement="Task_ManuellerScan">
+        <dc:Bounds x="470" y="970" width="200" height="80"/>
+      </bpmndi:BPMNShape>
+      <!-- Branch unten: WarnungEmpfangen  cx=590 cy=1090 -->
+      <bpmndi:BPMNShape id="Sh_Catch_WarnungEmpfangen" bpmnElement="Catch_WarnungEmpfangen">
+        <dc:Bounds x="572" y="1072" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <!-- JiraTicket  x=670 y=1052 w=200 h=80 cy=1092 -->
+      <bpmndi:BPMNShape id="Sh_Task_JiraTicket" bpmnElement="Task_JiraTicket">
+        <dc:Bounds x="670" y="1052" width="200" height="80"/>
+      </bpmndi:BPMNShape>
+      <!-- GW Join  cx=960 cy=1010 -->
+      <bpmndi:BPMNShape id="Sh_GW_Join" bpmnElement="GW_Join" isMarkerVisible="true">
+        <dc:Bounds x="935" y="985" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <!-- End Analyst  cx=1090 cy=1010 -->
+      <bpmndi:BPMNShape id="Sh_End_Analyst" bpmnElement="End_Analyst">
+        <dc:Bounds x="1072" y="992" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+
+      <bpmndi:BPMNEdge id="Ed_sf_d_e1" bpmnElement="sf_d_e1">
+        <di:waypoint x="290" y="1010"/>
+        <di:waypoint x="355" y="1010"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e2a" bpmnElement="sf_d_e2a">
+        <di:waypoint x="380" y="985"/>
+        <di:waypoint x="380" y="930"/>
+        <di:waypoint x="470" y="930"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="388" y="940" width="60" height="27"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e2b" bpmnElement="sf_d_e2b">
+        <di:waypoint x="405" y="1010"/>
+        <di:waypoint x="470" y="1010"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="410" y="986" width="54" height="27"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e2c" bpmnElement="sf_d_e2c">
+        <di:waypoint x="380" y="1035"/>
+        <di:waypoint x="380" y="1090"/>
+        <di:waypoint x="572" y="1090"/>
+        <bpmndi:BPMNLabel><dc:Bounds x="388" y="1052" width="62" height="27"/></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e3a" bpmnElement="sf_d_e3a">
+        <di:waypoint x="670" y="930"/>
+        <di:waypoint x="960" y="930"/>
+        <di:waypoint x="960" y="985"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e3b" bpmnElement="sf_d_e3b">
+        <di:waypoint x="670" y="1010"/>
+        <di:waypoint x="935" y="1010"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e3c" bpmnElement="sf_d_e3c">
+        <di:waypoint x="608" y="1090"/>
+        <di:waypoint x="670" y="1090"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e4c" bpmnElement="sf_d_e4c">
+        <di:waypoint x="870" y="1090"/>
+        <di:waypoint x="960" y="1090"/>
+        <di:waypoint x="960" y="1035"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Ed_sf_d_e5" bpmnElement="sf_d_e5">
+        <di:waypoint x="985" y="1010"/>
+        <di:waypoint x="1072" y="1010"/>
+      </bpmndi:BPMNEdge>
+
+      <!-- ══ MESSAGE FLOWS ══
+           mf_ergebnisse : ErgebnisseSenden(S,cx=1065,cy=230) → y=350 → cx=290 → Start_Server(N,cy=462)
+           mf_warnung    : WarnungSenden(S,cx=875,cy=520)     → y=650 → cx=590 → Catch_Warnung(N,cy=1072)
+           mf_trigger    : ManuellerScan(N,cx=570,cy=970)     → y=650 → cx=270 → Catch_Trigger(S,cy=298)
+      -->
+      <bpmndi:BPMNEdge id="Ed_mf_ergebnisse" bpmnElement="mf_ergebnisse">
+        <di:waypoint x="1065" y="230"/>
+        <di:waypoint x="1065" y="350"/>
+        <di:waypoint x="290"  y="350"/>
+        <di:waypoint x="290"  y="462"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="534" y="326" width="130" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Ed_mf_warnung" bpmnElement="mf_warnung">
+        <di:waypoint x="875" y="520"/>
+        <di:waypoint x="875" y="650"/>
+        <di:waypoint x="590" y="650"/>
+        <di:waypoint x="590" y="1072"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="882" y="658" width="110" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+      <bpmndi:BPMNEdge id="Ed_mf_trigger" bpmnElement="mf_trigger">
+        <di:waypoint x="570" y="970"/>
+        <di:waypoint x="570" y="650"/>
+        <di:waypoint x="270" y="650"/>
+        <di:waypoint x="270" y="298"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="328" y="626" width="130" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+
+</definitions>

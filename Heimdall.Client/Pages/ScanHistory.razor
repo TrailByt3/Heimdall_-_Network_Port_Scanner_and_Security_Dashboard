@@ -1,0 +1,103 @@
+﻿@page "/history"
+@attribute [Authorize]
+@inject HttpClient Http
+
+<div class="container-fluid mt-4">
+    <h3 class="text-primary"><i class="bi bi-clock-history"></i> Scan Historie</h3>
+
+    @if (pagedData == null)
+    {
+        @* Ladeanzeige während initialer Datenabruf (GET /api/scan?page=1&pagesize=15) *@
+        <p><em>Lade Ergebnisse...</em></p>
+    }
+    else
+    {
+        @* ===== TABELLE: Paginierte Scan-Ergebnisse ===== *@
+        @* Spalten: Zeitpunkt | IP-Adresse | Port | Status (KRITISCH/Offen) *@
+        <table class="table table-striped table-hover mt-3 shadow-sm">
+            <thead class="table-dark">
+                <tr>
+                    <th>Zeitpunkt</th>
+                    <th>IP-Adresse</th>
+                    <th>Port</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var res in pagedData.Results)
+                {
+                    <tr>
+                        <td>@res.TimeStamp.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                        <td><code>@res.IpAddress</code></td>
+                        <td>@res.Port</td>
+                        <td>
+                            @* Badge rot = kritischer Port, grün = normaler offener Port *@
+                            @if (res.IsCritical)
+                            {
+                                <span class="badge bg-danger">KRITISCH</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success">Offen</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @* ===== PAGINIERUNG: Seite X von Y, Buttons Zurück/Weiter ===== *@
+        <div class="d-flex justify-content-between align-items-center mt-4">
+            @* Seitenanzeige mit Gesamtanzahl *@
+            <div>
+                Seite <strong>@pagedData.Page</strong> von <strong>@pagedData.TotalPages</strong>
+                <span class="text-muted ms-2">(@pagedData.TotalCount Ergebnisse gesamt)</span>
+            </div>
+            <div class="btn-group">
+                @* Button "Zurück": deaktiviert auf Seite 1 *@
+                <button class="btn btn-outline-primary"
+                        disabled="@(pagedData.Page <= 1)"
+                        @onclick="() => ChangePage(pagedData.Page - 1)">
+                    Zurück
+                </button>
+                @* Button "Weiter": deaktiviert auf letzter Seite *@
+                <button class="btn btn-outline-primary"
+                        disabled="@(pagedData.Page >= pagedData.TotalPages)"
+                        @onclick="() => ChangePage(pagedData.Page + 1)">
+                    Weiter
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private PagedResult<ScanResult>? pagedData;
+    private int currentPage = 1;
+    private int pageSize = 15;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        try
+        {
+            pagedData = await Http.GetFromJsonAsync<PagedResult<ScanResult>>($"api/scan?page={currentPage}&pagesize={pageSize}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Fehler: {ex.Message}");   
+        }
+       
+    }
+
+    private async Task ChangePage(int newPage)
+    {
+        currentPage = newPage;
+        pagedData = null;
+        await LoadData();
+    }
+}

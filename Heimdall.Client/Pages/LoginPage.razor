@@ -1,0 +1,140 @@
+﻿@page "/login"
+@layout EmptyLayout
+@using Microsoft.AspNetCore.Components.Forms
+@using System.ComponentModel.DataAnnotations
+
+<div class="heimdall-bg">
+    <div class="login-card shadow-lg">
+        
+        <div class="text-center mb-5">
+            @* Pfad korrigiert: Liegt jetzt direkt in wwwroot *@
+            <img src="HeimdallLogo.png" alt="Heimdall Logo" class="window-logo" />
+            <h2 class="text-white mt-4 fw-bold">Heimdall Login</h2>
+        </div>
+
+        <EditForm Model="@loginModel" OnValidSubmit="HandleLogin" Context="editContext">
+            <DataAnnotationsValidator />
+
+            <div class="mb-4">
+                <label class="login-label">E-Mail Adresse</label>
+                <InputText @bind-Value="loginModel.Email" class="form-control heimdall-input" placeholder="name@beispiel.de" />
+                <ValidationMessage For="@(() => loginModel.Email)" class="text-danger small" />
+            </div>
+
+            <div class="mb-4">
+                <label class="login-label">Passwort</label>
+                <InputText @bind-Value="loginModel.Password" type="password" class="form-control heimdall-input" placeholder="••••••••" />
+                <ValidationMessage For="@(() => loginModel.Password)" class="text-danger small" />
+            </div>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="alert alert-danger py-2 small mb-4">@errorMessage</div>
+            }
+
+            <button type="submit" class="btn btn-heimdall-gold w-100 py-3 fw-bold">
+                <i class="bi bi-box-arrow-in-right me-2"></i> EINLOGGEN
+            </button>
+        </EditForm>
+    </div>
+</div>
+
+<style>
+    .heimdall-bg {
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background-color: #0d1117;
+        /* Hintergrundbild-Pfad angepasst */
+        background-image: linear-gradient(rgba(13, 17, 23, 0.85), rgba(13, 17, 23, 0.85)), url('HeimdallLogo.png');
+        background-size: 35%;
+        background-repeat: no-repeat;
+        background-position: center;
+    }
+
+    .login-card {
+        background-color: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 12px;
+        padding: 3rem;
+        max-width: 420px;
+        width: 100%;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+
+    /* Labels erzwingen helle Farbe */
+    .login-label {
+        color: #ffffff !important;
+        font-weight: 600 !important;
+        display: block;
+        margin-bottom: 8px;
+    }
+
+    /* Input Styling für Darkmode */
+    .heimdall-input {
+        background-color: #0d1117 !important;
+        color: #ffffff !important;
+        border: 1px solid #484f58 !important;
+    }
+
+    .heimdall-input::placeholder {
+        color: #8b949e !important;
+        opacity: 1;
+    }
+
+    .btn-heimdall-gold {
+        background-color: #e68a00 !important;
+        color: #000000 !important;
+        border: none !important;
+    }
+
+    .btn-heimdall-gold:hover {
+        background-color: #ff9d00 !important;
+    }
+
+    .window-logo {
+        height: 100px;
+        width: auto;
+    }
+</style>
+
+@code {
+    private LoginModel loginModel = new();
+    private string? errorMessage;
+
+    [Inject] private AccountService AccountService { get; set; } = default!;
+    [Inject] private NavigationManager Nav { get; set; } = default!;
+
+    private async Task HandleLogin()
+    {
+        errorMessage = null;
+    
+        var request = new LoginRequest
+        {
+            Email = loginModel.Email,
+            Password = loginModel.Password
+        };
+
+        var result = await AccountService.LoginAsync(request);
+
+        if (result)
+        {
+            Nav.NavigateTo("/dashboard", forceLoad: true);
+        }
+        else
+        {
+            errorMessage = "Login fehlgeschlagen. Bitte prüfe E-Mail und Passwort.";
+        }
+    }
+
+    public class LoginModel
+    {
+        [Required(ErrorMessage = "E-Mail ist erforderlich.")]
+        [EmailAddress(ErrorMessage = "Ungültiges Format.")]
+        public string Email { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Passwort ist erforderlich.")]
+        public string Password { get; set; } = string.Empty;
+    }
+}

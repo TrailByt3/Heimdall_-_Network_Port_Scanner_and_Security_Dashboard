@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Heimdall.Agent/Heimdall.Agent.csproj" />
+  <Project Path="Heimdall.Client/Heimdall.Client.csproj" Id="4a33250b-d7cf-459b-b908-fe720260c932" />
+  <Project Path="Heimdall.Server/Heimdall.Server.csproj" />
+  <Project Path="Heimdall.Shared/Heimdall.Shared.csproj" />
+  <Project Path="Heimdall.Tests/Heimdall.Tests.csproj" />
+</Solution>

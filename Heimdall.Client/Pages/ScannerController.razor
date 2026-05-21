@@ -1,0 +1,205 @@
+﻿@page "/scanner-control"
+@inject NavigationManager Navigation
+@inject HttpClient Http
+@attribute [Authorize(Policy = "PenTester")]
+
+<div class="container mt-4">
+    <h3 class="text-primary mb-4"><i class="bi bi-radar"></i> Scanner-Steuerung</h3>
+
+    @* ===== OBERE REIHE: Status-Karte + Info-Box ===== *@
+    <div class="row mb-4">
+        @* KARTE LINKS: Aktueller Scanner-Status + Toggle-Button *@
+        <div class="col-md-6">
+            <div class="card shadow-sm border-@(isScannerEnabled ? "success" : "warning")">
+                <div class="card-body text-center">
+                    <h5 class="card-title">Scanner Status</h5>
+                    @* Großes Status-Icon: grün=AKTIV, gelb=PAUSIERT *@
+                    <div class="display-4 my-3">
+                        @if (isScannerEnabled)
+                        {
+                            <span class="text-success"><i class="bi bi-play-circle-fill"></i> AKTIV</span>
+                        }
+                        else
+                        {
+                            <span class="text-warning"><i class="bi bi-pause-circle-fill"></i> PAUSIERT</span>
+                        }
+                    </div>
+
+                    <p class="text-muted">
+                        Der Agent führt aktuell @(isScannerEnabled ? "automatische Scans" : "keine Scans") durch.
+                    </p>
+
+                    @* Button "Scanner stoppen/starten": sendet ToggleScanner per SignalR an alle Agenten *@
+                    @* Deaktiviert wenn keine SignalR-Verbindung besteht *@
+                    <button class="btn btn-lg btn-@(isScannerEnabled ? "danger" : "success") w-100"
+                            @onclick="SendToggleCommand"
+                            disabled="@(hubConnection?.State != HubConnectionState.Connected)">
+                        <i class="bi bi-power"></i> @(isScannerEnabled ? "Scanner stoppen" : "Scanner starten")
+                    </button>
+                </div>
+                @* Footer: zeigt aktuellen SignalR-Verbindungsstatus *@
+                <div class="card-footer text-muted small">
+                    Verbindung zum Server:
+                    <span class="badge bg-@(hubConnection?.State == HubConnectionState.Connected ? "success" : "danger")">
+                        @hubConnection?.State
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        @* KARTE RECHTS: Info-Text für PenTester *@
+        <div class="col-md-6">
+            <div class="alert alert-info shadow-sm h-100">
+                <h5><i class="bi bi-info-circle"></i> Info für PenTester</h5>
+                <p>Das Umschalten des Status wirkt sich in Echtzeit auf alle verbundenen Agenten aus. Laufende Scan-Zyklen werden erst nach Abschluss des aktuellen Ziels pausiert.</p>
+                <hr />
+                <p class="mb-0 small text-muted">Einzelsubmissionen werden priorisiert abgearbeitet.</p>
+            </div>
+        </div>
+    </div>
+
+    @* ===== TABELLE: Verfügbare Scan-Ziele für On-Demand-Scan ===== *@
+    @* Spalten: Ziel/System | Status (letzter Scan) | Aktion ("Sofort scannen"-Button) *@
+    <div class="card shadow-sm">
+        <div class="card-header bg-dark text-white">
+            <h5 class="mb-0"><i class="bi bi-list-task"></i> Verfügbare Scan-Ziele (On-Demand)</h5>
+        </div>
+        <div class="card-body p-0">
+            @if (targets == null || !targets.Any())
+            {
+                @* Ladespinner solange Targets noch nicht geladen sind *@
+                <div class="p-4 text-center">
+                    <div class="spinner-border text-primary" role="status"></div>
+                    <p class="mt-2">Lade Ziele vom Server...</p>
+                </div>
+            }
+            else
+            {
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Ziel / System</th>
+                            <th>Status</th>
+                            <th class="text-end">Aktion</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var target in targets)
+                        {
+                            <tr>
+                                <td class="align-middle">
+                                    @* Zeigt Name + IP wenn Name vorhanden, sonst nur IP *@
+                                    @if (!string.IsNullOrWhiteSpace(target.Name))
+                                    {
+                                        <strong>@target.Name</strong> <br />
+                                        <small class="text-muted">@target.IpAddress</small>
+                                    }
+                                    else
+                                    {
+                                        <strong>@target.IpAddress</strong>
+                                    }
+                                </td>
+
+                                <td class="align-middle">
+                                    @* Badge mit Zeitpunkt des letzten Scans, oder "Noch nie gescannt" *@
+                                    @if (target.LastScan.HasValue)
+                                    {
+                                        <span class="badge bg-info text-dark" title="Letzter Scan">
+                                            <i class="bi bi-clock-history"></i> @target.LastScan.Value.ToLocalTime().ToString("dd.MM. HH:mm")
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">Noch nie gescannt</span>
+                                    }
+                                </td>
+
+                                <td class="text-end">
+                                    @* Button "Sofort scannen": sendet RequestSingleScan per SignalR *@
+                                    @* Deaktiviert wenn keine SignalR-Verbindung besteht *@
+                                    <button class="btn btn-outline-primary btn-sm"
+                                    @onclick="() => RequestSingleScan(target)"
+                                    disabled="@(hubConnection?.State != HubConnectionState.Connected)">
+                                        <i class="bi bi-search"></i> Sofort scannen
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private HubConnection? hubConnection;
+    private bool isScannerEnabled = true;
+    private List<ScanTargets> targets = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(Navigation.ToAbsoluteUri("/scanhub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        hubConnection.On<bool>("UpdateScannerStatus", (status) =>
+        {
+            isScannerEnabled = status;
+            InvokeAsync(StateHasChanged);
+        });
+
+        hubConnection.On<string, DateTime>("UpdateLastScan", (scannedIp, timestamp) =>
+        {
+            var target = targets.FirstOrDefault(t => t.IpAddress == scannedIp);
+            if (target != null)
+            {
+                target.LastScan = timestamp;
+                InvokeAsync(StateHasChanged);
+            }
+        });
+
+        hubConnection.On<bool>("ReceiveScannerState", (newState) =>
+        {
+            isScannerEnabled = newState;
+            InvokeAsync(StateHasChanged);
+        });
+
+        try
+        {
+            var result = await Http.GetFromJsonAsync<List<ScanTargets>>("api/targets");
+            if (result != null) targets = result;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Fehler beim Laden der Ziele: {ex.Message}");
+        }
+
+        await hubConnection.StartAsync();
+    }
+
+    private async Task SendToggleCommand()
+    {
+        if (hubConnection is not null)
+        {
+            await hubConnection.InvokeAsync("ToggleScanner", !isScannerEnabled);
+        }
+    }
+
+    private async Task RequestSingleScan(ScanTargets target)
+    {
+        if (hubConnection is not null)
+        {
+            await hubConnection.InvokeAsync("RequestSingleScan", target);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (hubConnection is not null)
+        {
+            await hubConnection.DisposeAsync();
+        }
+    }
+}
